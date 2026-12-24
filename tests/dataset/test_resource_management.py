@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from unittest.mock import patch
 
 import pandas as pd
 import pytest
+from frictionless import Package
 from openpyxl import load_workbook
 from ruamel.yaml import YAML
 
@@ -266,6 +268,42 @@ def test_published_schema_retains_keys_and_custom_metadata(
             "PATCH",
             "people: primaryKey changed",
         )
+
+
+def test_validate_lookup_in_package_context(model_repository: Path) -> None:
+    """
+    Resolve sibling references and reject a value absent from the parent.
+    """
+    package = DataPackage(model_repository / "data/packages/people")
+    lookup = package.path / "attendance.csv"
+    lookup.write_text("person\n1\n")
+    package.rebuild_all_resources()
+    yaml = YAML()
+    resource = package.resources()["attendance"]
+    metadata = yaml.load(resource.resource_path)
+    metadata.update(title="Attendance", description="One person attending.")
+    schema = metadata["schema"]
+    schema["fields"][0]["description"] = "Person attending"
+    schema["fields"][0].pop("constraints")
+    schema["foreignKeys"] = [
+        {"fields": "person", "reference": {"resource": "people", "fields": "id"}}
+    ]
+    yaml.dump(metadata, resource.resource_path)
+    assert resource.get_status().colour == "green"
+    second = package.path / "bookings.csv"
+    second.write_text(lookup.read_text())
+    metadata.update(name="bookings", path=second.name)
+    yaml.dump(metadata, second.with_suffix(".resource.yaml"))
+    with (
+        patch("data_common.dataset.resources.Package", wraps=Package) as factory,
+        patch.object(DataPackage, "test_package", return_value=True),
+    ):
+        assert not package.validate()
+        factory.assert_called_once()
+        package.print_status()
+        assert factory.call_count == 2
+    lookup.write_text("person\n999\n")
+    assert resource.get_status().colour == "red"
 
 
 def test_rebuild_rejects_missing_key_columns(model_repository: Path) -> None:

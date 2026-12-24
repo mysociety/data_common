@@ -27,7 +27,7 @@ from data_common.db import duck_query
 
 from .package_models import CompositeOptions, DataPackageExtras
 from .publication import publish_version_aliases
-from .resources import DataResource
+from .resources import DataResource, ValidationContext
 from .rich_assist import PanelPrint, df_to_table
 from .settings import get_settings
 from .testing import run_dataset_tests
@@ -688,8 +688,9 @@ class DataPackage:
             )
         if self.test_package(quiet) is False:
             validation_errors.append(ValidationErrorItem("Tests failed", "red"))
+        context = ValidationContext(self.path)
         for r in self.resources().values():
-            if r.get_status()[1] == "red":
+            if r.get_status(context).colour == "red":
                 validation_errors.append(
                     ValidationErrorItem(f"Invalid resource {r.slug}", "red")
                 )
@@ -1165,12 +1166,13 @@ class DataPackage:
         """
 
     def print_status(self) -> None:
+        context = ValidationContext(self.path)
         resources = list(self.resources().values())
 
         df = pd.DataFrame(
             {
                 "Resource": [x.slug for x in resources],
-                "Status": [make_color(*x.get_status()) for x in resources],
+                "Status": [make_color(*x.get_status(context)) for x in resources],
             }
         )
 
