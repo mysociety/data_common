@@ -138,3 +138,79 @@ Access typed examples through `package.extras.recipes` or import
 properties and omits unspecified defaults. Recipe-only changes suggest a
 patch release. Metadata validation does not run SQL or check view availability.
 Test reviewed queries against the intended release before publication.
+
+## Sharing column definitions
+
+Put common defaults in `shared_fields.yaml` alongside the package directories
+(usually `data/packages/shared_fields.yaml`). Both this file and package-level
+defaults are optional. For example, two packages might use the same person IDs.
+
+```yaml
+shared_fields:
+  person_id:
+    type: string
+    description: Stable identifier for a participant.
+    custom:
+      concept: example:participant-id
+      identifier:
+        scheme: example:person
+        role: subject
+```
+
+In a package's `datapackage.yaml`, narrow the definition for that dataset.
+
+```yaml
+custom:
+  shared_fields:
+    person_id:
+      description: Participant enrolled in the survey.
+```
+
+In a resource's `schema.fields`, an exact name inherits automatically. A
+different name can refer to the same definition. Use `shared_field: false`
+on a field to opt out if the name is coincidental.
+
+```yaml
+- name: person_id
+  type: string
+- name: comparison_id
+  type: string
+  shared_field: person_id
+  description: Participant selected for comparison.
+  custom:
+    identifier:
+      role: peer
+```
+
+The comparison field keeps its own column name and inherits the scheme and
+concept. Mappings merge recursively in repository, package, resource order.
+A local value replaces an earlier scalar or list. Remove existing local
+descriptions to inherit wording. A null description left by inference also
+inherits. A missing explicit reference or incompatible type fails resolution.
+A shared type checks the local type without casting data. Shared definitions
+support title, description, type, custom metadata and constraints such as
+required or minimum. Keep examples, inferred unique and enum values, primary
+keys and foreign keys local to their resources.
+
+The build reads local files only. Schema regeneration keeps inherited defaults
+out of the source resources. Validation, version comparison and publication use
+the resolved fields. Stored versions contain their own resolved descriptors.
+Changes to effective descriptions or annotations suggest a patch release.
+Editing unused defaults has no effect on published schemas.
+
+### Reviewing definitions with an agent
+
+1. Read the local build, examples, schema and values. Consult the publisher's
+   field and identifier guides where available. Match meaning across wording
+   differences and check same-name columns for different meanings.
+2. Compare what each row represents, units, periods, geography, missing values,
+   denominators and identifier roles. Keep qualifications local. Flag unclear
+   differences for review before merging definitions.
+3. Move verified common metadata to the narrowest shared scope. Keep explicit
+   aliases for different names and opt out of incidental matches. Use a
+   publisher-approved `custom.concept` for discovery when available. Check
+   `custom.identifier` and actual values separately before joining.
+4. Compare the resolved descriptors before and after regeneration. Run
+   `dataset validate --all` and the publisher's tests. Check that older
+   versions still resolve identically. Report possible new catalogue concepts
+   with representative fields, counterexamples and sources.

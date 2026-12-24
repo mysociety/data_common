@@ -25,6 +25,7 @@ from ruamel.yaml import YAML
 
 from data_common.db import duck_query
 
+from .field_definitions import FieldDefinitions
 from .package_models import CompositeOptions, DataPackageExtras
 from .publication import publish_version_aliases
 from .resources import DataResource, ValidationContext
@@ -475,7 +476,13 @@ class DataPackage:
 
         # check resource level descriptive variables
         resource_level_description_variables = ["title", "description", "keywords"]
-        field_schema_level_description_variables = ["description", "example", "custom"]
+        field_schema_level_description_variables = [
+            "description",
+            "example",
+            "custom",
+            "title",
+            "constraints",
+        ]
         for previous_resource in previous_data["resources"]:
             current_resource = next(
                 item
@@ -591,15 +598,25 @@ class DataPackage:
 
     def store_version(self) -> None:
         """
-        store all files in the top level directory of the package in a folder for this version.
+        Freeze resolved fields so stored releases remain independent of live defaults.
         """
         top_level = self.path
         version = self.get_datapackage()["version"]
         version_dir = top_level / "versions" / version
+        definitions = FieldDefinitions.load(top_level)
         version_dir.mkdir(parents=True, exist_ok=True)
         for file in top_level.iterdir():
-            if file.is_dir() is False:
-                shutil.copy(file, version_dir / file.name)
+            if file.is_dir():
+                continue
+            if definitions.shared_fields and file.name.endswith(".resource.yaml"):
+                YAML().dump(definitions.resolve_resource(file), version_dir / file.name)
+                continue
+            if definitions.shared_fields and file == self.datapackage_path:
+                metadata = self.get_datapackage()
+                metadata.get("custom", {}).pop("shared_fields", None)
+                YAML().dump(metadata, version_dir / file.name)
+                continue
+            shutil.copy(file, version_dir / file.name)
 
     def update_yaml(self, new_values: dict[str, Any]) -> None:
         """
@@ -626,8 +643,12 @@ class DataPackage:
 
     def resources(self) -> dict[str, DataResource]:
         # a resource can be a csv or a parquet file
-        resources = [DataResource(path=x) for x in self.path.glob("*.csv")]
-        resources += [DataResource(path=x) for x in self.path.glob("*.parquet")]
+        definitions = FieldDefinitions.load(self.path)
+        resources = [
+            DataResource(path=x, definitions=definitions)
+            for pattern in ("*.csv", "*.parquet")
+            for x in self.path.glob(pattern)
+        ]
 
         # check there aren't any csvs and paraquets with the same name
         if len({resource.path.stem for resource in resources}) != len(resources):
@@ -693,9 +714,12 @@ class DataPackage:
             validation_errors.append(ValidationErrorItem("Tests failed", "red"))
         context = ValidationContext(self.path)
         for r in self.resources().values():
-            if r.get_status(context).colour == "red":
+            status = r.get_status(context)
+            if status.colour == "red":
                 validation_errors.append(
-                    ValidationErrorItem(f"Invalid resource {r.slug}", "red")
+                    ValidationErrorItem(
+                        f"Invalid resource {r.slug}: {status.message}", "red"
+                    )
                 )
         return validation_errors
 
@@ -837,6 +861,7 @@ class DataPackage:
             self.url
         )
         datapackage["custom"] = extras.as_datapackage_value()
+        datapackage["custom"].pop("shared_fields", None)
         return datapackage
 
     def build_json(self) -> None:

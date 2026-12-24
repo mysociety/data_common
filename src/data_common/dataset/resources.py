@@ -9,11 +9,12 @@ from pathlib import Path
 from typing import Any, Literal, NamedTuple
 
 import pandas as pd
-from frictionless import FrictionlessException, Package, Resource, describe, validate
+from frictionless import FrictionlessException, Package, Resource, describe
 from ruamel.yaml import YAML
 
 from data_common.db import duck_query
 
+from .field_definitions import FieldDefinitions
 from .table_management import SchemaValidator, update_table_schema
 
 AlertColour = Literal["red", "green", "orange", "blue"]
@@ -50,9 +51,13 @@ class ValidationContext:
         """
         Load Frictionless resources only when a foreign key needs them.
         """
+        definitions = FieldDefinitions.load(self.directory)
         return Package(
             resources=[
-                Resource(path) for path in self.directory.glob("*.resource.yaml")
+                Resource(
+                    definitions.resolve_resource(path), basepath=str(self.directory)
+                )
+                for path in self.directory.glob("*.resource.yaml")
             ]
         )
 
@@ -62,8 +67,9 @@ class DataResource:
     Read, validate, and rebuild one dataset resource and its YAML metadata.
     """
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, definitions: FieldDefinitions | None = None) -> None:
         self.path = path
+        self.definitions = definitions
 
     @property
     def slug(self) -> str:
@@ -76,7 +82,7 @@ class DataResource:
         """
         Return the configured sheet order or the supplied default.
         """
-        description = self.get_resource()
+        description = self.source_metadata()
         old_style = description.get("_sheet_order")
         if old_style is not None:
             return int(old_style)
@@ -96,7 +102,7 @@ class DataResource:
         """
         return self.resource_path.exists()
 
-    def validate_descriptions(self) -> str:
+    def validate_descriptions(self, metadata: dict[str, Any] | None = None) -> str:
         """
         Return a summary of missing resource and field descriptions.
         """
@@ -104,14 +110,14 @@ class DataResource:
             return "Missing schema"
 
         problems: list[MissingDescription] = []
-        description = self.get_resource()
+        description = metadata if metadata is not None else self.get_resource()
         if not description["title"]:
             problems.append(MissingDescription("title", "resource"))
         if not description["description"]:
             problems.append(MissingDescription("description", "resource"))
 
         for field in description["schema"]["fields"]:
-            if not field["description"]:
+            if not field.get("description"):
                 problems.append(MissingDescription("description", field["name"]))
 
         if not problems:
@@ -125,20 +131,23 @@ class DataResource:
         """
         if not self.has_resource_yaml:
             return ResourceStatus("No resource file", "red")
-        if description_error := self.validate_descriptions():
-            return ResourceStatus(description_error, "red")
-        metadata = self.get_resource()
-        if metadata["schema"].get("foreignKeys"):
-            # Frictionless resolves named references through the parent package.
-            try:
+        try:
+            metadata = self.get_resource()
+            if description_error := self.validate_descriptions(metadata):
+                return ResourceStatus(description_error, "red")
+            if metadata["schema"].get("foreignKeys"):
                 context = context or ValidationContext(self.path.parent)
                 package = context.package
                 name = metadata.get("name", self.slug)
                 validation = package.get_resource(name).validate().to_dict()
-            except FrictionlessException as error:
-                return ResourceStatus(str(error), "red")
-        else:
-            validation = validate(self.resource_path).to_dict()
+            else:
+                validation = (
+                    Resource(metadata, basepath=str(self.path.parent))
+                    .validate()
+                    .to_dict()
+                )
+        except (FrictionlessException, ValueError) as error:
+            return ResourceStatus(str(error), "red")
         if validation["stats"]["errors"] > 0:
             tasks = validation.get("tasks", [])
             errors = validation.get("errors", [])
@@ -159,6 +168,14 @@ class DataResource:
             return pd.read_parquet(self.path)
         raise ValueError(f"Unhandled file type {self.path.suffix}")
 
+    def source_metadata(self) -> dict[str, Any]:
+        """
+        Read only local declarations so rebuilding never copies inherited defaults.
+        """
+        if not self.has_resource_yaml:
+            return {}
+        return YAML(typ="safe").load(self.resource_path)
+
     def get_resource(
         self,
         inline_data: bool = False,
@@ -170,8 +187,8 @@ class DataResource:
         if not self.has_resource_yaml:
             return {}
 
-        with self.resource_path.open() as stream:
-            resource: dict[str, Any] = YAML(typ="safe").load(stream)
+        definitions = self.definitions or FieldDefinitions.load(self.path.parent)
+        resource = definitions.resolve_resource(self.resource_path)
         if inline_data:
             dataframe = self.get_df()
             if is_geodata and "geometry" in dataframe.columns:
@@ -230,7 +247,7 @@ class DataResource:
         An unchanged file keeps its stored schema unless force_schema asks
         for the schema to be derived from the data again.
         """
-        existing_description = self.get_resource()
+        existing_description = self.source_metadata()
         current_hash = hashlib.md5(
             self.path.read_bytes(),
             usedforsecurity=False,
@@ -242,6 +259,11 @@ class DataResource:
             description["schema"] = existing_schema
         else:
             description["schema"] = self.get_schema_from_file(existing_schema)
+        definitions = self.definitions or FieldDefinitions.load(self.path.parent)
+        for field in description["schema"]["fields"]:
+            resolved = definitions.resolve(field)
+            if field.get("description") is None and resolved.get("description"):
+                field.pop("description", None)
         description["path"] = self.path.name
 
         if is_geodata:

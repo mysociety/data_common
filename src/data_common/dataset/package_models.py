@@ -5,6 +5,8 @@ from typing import Annotated, Any, Literal, NamedTuple, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .field_definitions import SharedFieldDefinition
+
 
 class FormatOption(NamedTuple):
     """
@@ -180,6 +182,7 @@ class DataPackageExtras(BaseModel):
 
     model_config = ConfigDict(extra="allow", frozen=True)
 
+    shared_fields: dict[str, SharedFieldDefinition] = Field(default_factory=dict)
     recipes: list[QueryRecipe] = Field(default_factory=list)
     build: str = ""
     tests: list[str] = Field(default_factory=list)
