@@ -110,3 +110,32 @@ def test_unrecognised_change_still_requires_a_decision() -> None:
     )
     with pytest.raises(ValueError, match="Unclassified"):
         compare_packages(before, after)
+
+
+@pytest.mark.parametrize("property_name", ["_sheet_order", "dataset_order"])
+def test_sheet_order_is_a_patch(property_name: str) -> None:
+    """
+    Moving a worksheet is a patch even when the resource list also changes order.
+    """
+    people = table("people")
+    events = table("events")
+    metadata = events.as_descriptor()
+    if property_name == "_sheet_order":
+        metadata["_sheet_order"] = -1
+    else:
+        metadata["custom"] = {"dataset_order": -1}
+    moved = VersionResource.model_validate(metadata)
+    assert compare_packages(
+        snapshot(people, events), snapshot(moved, people)
+    ) == VersionChange("PATCH", "Sheet order changed for resource events")
+
+
+def test_sheet_order_does_not_hide_a_column_removal() -> None:
+    """
+    Protect existing columns even when the same sheet moves.
+    """
+    before = snapshot(table("people", "age"))
+    after = snapshot(table("people").model_copy(update={"sheet_order": -1}))
+    assert compare_packages(before, after) == VersionChange(
+        "MAJOR", "Existing resource field(s) removed: age"
+    )

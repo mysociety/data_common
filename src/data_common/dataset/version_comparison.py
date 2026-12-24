@@ -65,8 +65,6 @@ def compare_structure(old: VersionResource, new: VersionResource) -> str | None:
     """
     Identify breaking changes to existing columns before considering additions.
     """
-    if old.sheet_order != new.sheet_order:
-        return f"Sheet order changed for resource {old.title}"
     previous = old.schema.fields_by_name
     current = new.schema.fields_by_name
     removed = [name for name in previous if name not in current]
@@ -130,6 +128,11 @@ def compare_resource_metadata(old: VersionResource, new: VersionResource) -> str
         before, after = getattr(old, key, None), getattr(new, key, None)
         if before != after:
             return describe_change(f"{old.name}: {key}", before, after)
+    if (
+        old.sheet_order != new.sheet_order
+        or old.custom.dataset_order != new.custom.dataset_order
+    ):
+        return f"Sheet order changed for resource {old.title or old.name}"
     if old.custom.use_for != new.custom.use_for:
         return f"{old.name}: download guidance changed"
     if old.schema.primary_key != new.schema.primary_key:

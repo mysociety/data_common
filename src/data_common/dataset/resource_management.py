@@ -195,7 +195,7 @@ class DataPackage:
                 bump_rule, auto_update_message = bump_results
                 if bump_rule in auto_ban:
                     raise ValueError(
-                        f"The change caused by {update_message} is a {bump_rule} change, which is banned by the auto-ban rule."
+                        f"{bump_rule} change banned by the auto-ban rule: {auto_update_message}"
                     )
                 if update_message == "":
                     update_message = auto_update_message

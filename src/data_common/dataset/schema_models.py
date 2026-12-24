@@ -97,6 +97,7 @@ class ResourceCustom(Descriptor):
     """
 
     row_count: int | None = None
+    dataset_order: int | None = None
     use_for: list[str] = Field(default_factory=list)
 
 

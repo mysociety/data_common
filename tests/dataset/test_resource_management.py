@@ -353,3 +353,17 @@ def test_download_guidance_is_a_patch(model_repository: Path) -> None:
         "PATCH",
         "people: download guidance changed",
     )
+
+
+def test_auto_ban_reports_detected_change(model_repository: Path) -> None:
+    """
+    Show the detected reason even when no changelog message was supplied.
+    """
+    package = DataPackage(model_repository / "data/packages/people")
+    with patch.object(
+        DataPackage,
+        "derive_bump_rule_from_change",
+        return_value=("MAJOR", "Removed age"),
+    ):
+        with pytest.raises(ValueError, match="MAJOR.*Removed age"):
+            package.bump_version_on_rule("AUTO", "", auto_ban=["MAJOR"])
