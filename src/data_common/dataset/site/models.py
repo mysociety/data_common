@@ -6,7 +6,17 @@ from typing import NamedTuple
 from pydantic import BaseModel, ConfigDict, Field, RootModel
 
 from ..package_models import DataPackageExtras
+from ..schema_models import (
+    FieldConstraints as FieldConstraints,
+    FieldSchema,
+    TableSchema,
+    ResourceMetadata,
+)
 from .schemas import AnalysisBundleManifest
+
+# Retain the original import names for site consumers.
+PublishedField = FieldSchema
+PublishedSchema = TableSchema
 
 
 class VersionLabels(NamedTuple):
@@ -60,63 +70,14 @@ class NamedLink(BaseModel):
     name: str = ""
 
 
-class FieldConstraints(BaseModel):
+class PublishedResource(ResourceMetadata):
     """
-    Represent constraints displayed for one published field.
-    """
-
-    model_config = ConfigDict(extra="allow", frozen=True)
-
-    unique: bool = False
-    required: bool = False
-    enum: list[str | int | float | bool] = Field(default_factory=list)
-
-
-class PublishedField(BaseModel):
-    """
-    Represent one field in a published resource schema.
+    A published resource must have a download path.
     """
 
-    model_config = ConfigDict(extra="allow", frozen=True)
-
-    name: str
-    type: str = "string"
-    description: str = ""
-    constraints: FieldConstraints = Field(default_factory=FieldConstraints)
-
-
-class PublishedSchema(BaseModel):
-    """
-    Represent the fields belonging to one published resource.
-    """
-
-    model_config = ConfigDict(extra="allow", frozen=True)
-
-    fields: list[PublishedField] = Field(default_factory=list)
-
-
-class PublishedResource(BaseModel):
-    """
-    Represent one downloadable resource in a published datapackage.
-    """
-
-    model_config = ConfigDict(extra="allow", frozen=True)
-
-    name: str
     path: str
     title: str = ""
     description: str = ""
-    resource_schema: PublishedSchema = Field(
-        default_factory=PublishedSchema,
-        alias="schema",
-    )
-
-    @property
-    def schema(self) -> PublishedSchema:
-        """
-        Return the resource schema using its datapackage field name.
-        """
-        return self.resource_schema
 
 
 class PublishedDataset(BaseModel):

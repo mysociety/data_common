@@ -15,7 +15,8 @@ from ruamel.yaml import YAML
 from data_common.db import duck_query
 
 from .field_definitions import FieldDefinitions
-from .table_management import SchemaValidator, update_table_schema
+from .schema_models import ResourceMetadata
+from .table_management import update_table_schema
 
 AlertColour = Literal["red", "green", "orange", "blue"]
 
@@ -201,14 +202,10 @@ class DataResource:
         """
         Apply inherited definitions to a fresh copy of the source descriptor.
         """
-        metadata = self.source_metadata()
-        schema = metadata.get("schema")
-        if isinstance(schema, dict) and "fields" in schema:
-            definitions = self.field_definitions()
-            schema["fields"] = [
-                definitions.resolve(field) for field in schema["fields"]
-            ]
-        return metadata
+        if not self.has_resource_yaml:
+            return {}
+        source = ResourceMetadata.model_validate(self.source_metadata())
+        return self.field_definitions().resolve_resource(source).as_descriptor()
 
     def get_resource(
         self,
@@ -261,8 +258,8 @@ class DataResource:
 
     def get_schema_from_file(
         self,
-        existing_schema: SchemaValidator | None,
-    ) -> SchemaValidator:
+        existing_schema: dict[str, Any] | None,
+    ) -> dict[str, Any]:
         """
         Infer a resource schema while preserving compatible existing metadata.
         """

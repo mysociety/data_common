@@ -9,8 +9,12 @@ import numpy as np
 import pandas as pd
 from pandas.io.json import build_table_schema
 
-
-from .field_definitions import INFERRED_CONSTRAINTS
+from .schema_models import (
+    INFERRED_CONSTRAINTS,
+    FieldConstraints,
+    FieldSchema,
+    TableSchema,
+)
 
 
 class TypedFieldSchema(TypedDict):
@@ -21,12 +25,11 @@ class TypedFieldSchema(TypedDict):
     description: str | None
 
 
-class SchemaKeys(TypedDict, total=False):
-    primaryKey: str | list[str]
-    foreignKeys: list[dict[str, Any]]
+class InferredSchema(TypedDict):
+    """
+    Mutable pandas output before publisher annotations are applied.
+    """
 
-
-class SchemaValidator(SchemaKeys):
     fields: list[TypedFieldSchema]
 
 
@@ -99,18 +102,6 @@ def get_example(series: pd.Series) -> str | int | float:
     return str(item)
 
 
-def get_descriptions_from_schema(original_schema: SchemaValidator) -> dict[str, str]:
-    """
-    Returns a dictionary mapping field names to descriptions.
-    """
-    fields = original_schema["fields"]
-    return {
-        x["name"]: x["description"]
-        for x in fields
-        if "description" in x and x["description"] is not None
-    }
-
-
 class EnumPlaceholder:
     def __init__(self, func: Callable[[pd.Series], list]) -> None:
         self.func = func
@@ -165,14 +156,14 @@ class Schema:
         descriptions: dict[str, str] | None = None,
         *,
         enums: dict[str, EnumPlaceholder | list[Any]] | None = None,
-    ) -> SchemaValidator:
+    ) -> InferredSchema:
         """
         Produce a table data schema for the dataframe
         https://specs.frictionlessdata.io/table-schema/
         """
         descriptions = descriptions or {}
         enums = enums or {}
-        data: SchemaValidator = build_table_schema(df, index=False, version=False)  # type: ignore
+        data: InferredSchema = build_table_schema(df, index=False, version=False)  # type: ignore
         for field in data["fields"]:
             col = df[field["name"]]
             if field["type"] == "string" and cls.is_date_column(col):
@@ -198,8 +189,11 @@ class Schema:
 
 
 def update_table_schema(
-    path: Path, existing_schema: SchemaValidator | None
-) -> SchemaValidator:
+    path: Path, existing_schema: dict[str, Any] | None
+) -> dict[str, Any]:
+    """
+    Reconcile a CSV or Parquet schema and return a serialisable descriptor.
+    """
     if path.suffix == ".csv":
         df = pd.read_csv(path)
     elif path.suffix == ".parquet":
@@ -207,62 +201,66 @@ def update_table_schema(
     else:
         raise ValueError(f"Unsupported file type {path.suffix}")
 
-    inferred = infer_table_schema(df)
-    schema = (
-        preserve_field_metadata(inferred, existing_schema)
-        if existing_schema
-        else inferred
-    )
+    schema = infer_table_schema(df)
+    if existing_schema:
+        schema = preserve_field_metadata(
+            schema, TableSchema.model_validate(existing_schema)
+        )
     validate_key_columns(schema, path)
-    return schema
+    return schema.as_descriptor()
 
 
-def infer_table_schema(df: pd.DataFrame) -> SchemaValidator:
+def infer_table_schema(df: pd.DataFrame) -> TableSchema:
     """
     Infer enums only for low-cardinality scalar columns without missing values.
     """
-    enums = {
+    enums: dict[str, EnumPlaceholder | list[Any]] = {
         str(name): Schema.USE_UNIQUE
         for name, column in df.items()
         if not column.isna().any()
         and not any(isinstance(value, NON_SCALAR_TYPES) for value in column)
         and column.astype(str).nunique() < 15
     }
-    return Schema.get_table_schema(df, enums=enums)
+    return TableSchema.model_validate(Schema.get_table_schema(df, enums=enums))
 
 
 def preserve_field_metadata(
-    inferred: SchemaValidator, existing_schema: SchemaValidator
-) -> SchemaValidator:
+    inferred: TableSchema, existing: TableSchema
+) -> TableSchema:
     """
-    Match by name, keeping publisher metadata and refreshing derived values.
+    Retain publisher annotations by column name in the new data order.
     """
-    previous = {field["name"]: field for field in existing_schema["fields"]}
-    for index, field in enumerate(inferred["fields"]):
-        old = previous.get(field["name"])
+    previous = existing.fields_by_name
+    fields: list[FieldSchema] = []
+    for field in inferred.fields:
+        old = previous.get(field.name)
         if old is None:
+            fields.append(field)
             continue
-        for key, value in old.get("constraints", {}).items():
-            if key not in INFERRED_CONSTRAINTS:
-                field["constraints"][key] = value
-        field["description"] = old.get("description")
-        merged = old.copy()
-        merged.update(field)
-        inferred["fields"][index] = merged
+        constraints = old.constraints.model_dump(
+            exclude_unset=True, exclude=set(INFERRED_CONSTRAINTS)
+        )
+        constraints.update(field.constraints.as_descriptor())
+        fields.append(
+            old.model_copy(
+                update={
+                    "type": field.type,
+                    "example": field.example,
+                    "constraints": FieldConstraints.model_validate(constraints),
+                }
+            )
+        )
+    return existing.model_copy(update={"fields": fields})
 
-    schema = existing_schema.copy()
-    schema["fields"] = inferred["fields"]
-    return schema
 
-
-def validate_key_columns(schema: SchemaValidator, path: Path) -> None:
+def validate_key_columns(schema: TableSchema, path: Path) -> None:
     """
     Reject references to local columns lost during schema inference.
     """
-    names = {field["name"] for field in schema["fields"]}
-    keys = [key["fields"] for key in schema.get("foreignKeys", [])]
-    if "primaryKey" in schema:
-        keys.append(schema["primaryKey"])
+    names = schema.fields_by_name.keys()
+    keys = [key.fields for key in schema.foreign_keys]
+    if schema.primary_key is not None:
+        keys.append(schema.primary_key)
     for key in keys:
         columns = [key] if isinstance(key, str) else key
         missing = set(columns).difference(names)
