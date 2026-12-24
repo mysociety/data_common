@@ -3,11 +3,13 @@ from __future__ import annotations
 import hashlib
 import io
 import re
+from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 from typing import Any, Literal, NamedTuple
 
 import pandas as pd
-from frictionless import describe, validate
+from frictionless import FrictionlessException, Package, Resource, describe, validate
 from ruamel.yaml import YAML
 
 from data_common.db import duck_query
@@ -33,6 +35,26 @@ class MissingDescription(NamedTuple):
 
     field: str
     item: str
+
+
+@dataclass
+class ValidationContext:
+    """
+    Share sibling descriptors within one validation or status pass.
+    """
+
+    directory: Path
+
+    @cached_property
+    def package(self) -> Package:
+        """
+        Load Frictionless resources only when a foreign key needs them.
+        """
+        return Package(
+            resources=[
+                Resource(path) for path in self.directory.glob("*.resource.yaml")
+            ]
+        )
 
 
 class DataResource:
@@ -97,7 +119,7 @@ class DataResource:
         details = [f"{problem.field} for {problem.item}" for problem in problems]
         return "Missing: " + ", ".join(details)
 
-    def get_status(self) -> ResourceStatus:
+    def get_status(self, context: ValidationContext | None = None) -> ResourceStatus:
         """
         Validate the resource and return its display status.
         """
@@ -105,7 +127,18 @@ class DataResource:
             return ResourceStatus("No resource file", "red")
         if description_error := self.validate_descriptions():
             return ResourceStatus(description_error, "red")
-        validation = validate(self.resource_path).to_dict()
+        metadata = self.get_resource()
+        if metadata["schema"].get("foreignKeys"):
+            # Frictionless resolves named references through the parent package.
+            try:
+                context = context or ValidationContext(self.path.parent)
+                package = context.package
+                name = metadata.get("name", self.slug)
+                validation = package.get_resource(name).validate().to_dict()
+            except FrictionlessException as error:
+                return ResourceStatus(str(error), "red")
+        else:
+            validation = validate(self.resource_path).to_dict()
         if validation["stats"]["errors"] > 0:
             tasks = validation.get("tasks", [])
             errors = validation.get("errors", [])
