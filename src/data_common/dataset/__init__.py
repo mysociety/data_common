@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import pandas as pd
 
-from .package_models import DataPackageExtras
+from .package_models import DataPackageExtras, QueryRecipe
 
-__all__ = ["DataPackageExtras", "get_dataset_df", "get_dataset_url"]
+__all__ = ["DataPackageExtras", "QueryRecipe", "get_dataset_df", "get_dataset_url"]
 
 
 def get_dataset_url(repo: str, package: str, version: str, file: str) -> str:

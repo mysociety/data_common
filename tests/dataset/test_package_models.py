@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from data_common.dataset import DataPackageExtras
+import pytest
+from pydantic import ValidationError
+
+from data_common.dataset import DataPackageExtras, QueryRecipe
 from data_common.dataset.resource_management import DataPackage
 
 
@@ -83,3 +86,61 @@ def test_publication_json_uses_typed_dataset_defaults(
             "about_url": package.url,
         },
     }
+
+
+def test_recipe_publication_preserves_extensions_and_omissions() -> None:
+    """
+    Older recipes and publishers with additional fields round-trip unchanged.
+    """
+    minimal = {"question": "How many?", "sql": "SELECT count(*) FROM demo.people"}
+    full = {
+        **minimal,
+        "id": "count-people",
+        "dialect": "duckdb",
+        "views": ["demo.people"],
+        "result_grain": "One total for this release",
+        "minimum_rows": 0,
+        "caveat": "Includes inactive people",
+        "keywords": ["population"],
+    }
+    extras = DataPackageExtras.model_validate({"recipes": [minimal, full]})
+    assert isinstance(extras.recipes[0], QueryRecipe)
+    assert extras.recipes[1].views == ["demo.people"]
+    assert extras.for_publication("https://example.org").as_datapackage_value()[
+        "recipes"
+    ] == [minimal, full]
+    assert (
+        "recipes"
+        not in DataPackageExtras()
+        .for_publication("https://example.org")
+        .as_datapackage_value()
+    )
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"question": " "},
+        {"sql": "\n"},
+        {"minimum_rows": -1},
+        {"minimum_rows": True},
+        {"views": [""]},
+    ],
+)
+def test_invalid_recipe(invalid: dict[str, object]) -> None:
+    """
+    Reject unusable examples before publication.
+    """
+    with pytest.raises(ValidationError):
+        QueryRecipe.model_validate(
+            {"question": "How many?", "sql": "SELECT 1", **invalid}
+        )
+
+
+def test_duplicate_recipe_ids() -> None:
+    """
+    Two questions cannot share the same package-local identifier.
+    """
+    recipe = QueryRecipe(id="count", question="How many?", sql="SELECT 1")
+    with pytest.raises(ValidationError, match="unique"):
+        DataPackageExtras(recipes=[recipe, recipe])
