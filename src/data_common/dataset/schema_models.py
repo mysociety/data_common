@@ -91,6 +91,15 @@ class TableSchema(Descriptor):
         return {field.name: field for field in self.fields}
 
 
+class ResourceCustom(Descriptor):
+    """
+    Describe a table's purpose and row count.
+    """
+
+    row_count: int | None = None
+    use_for: list[str] = Field(default_factory=list)
+
+
 class ResourceMetadata(Descriptor):
     """
     Describe a table before or after its file path is inferred.
@@ -99,6 +108,7 @@ class ResourceMetadata(Descriptor):
     name: str
     title: str | None = ""
     description: str | None = ""
+    custom: ResourceCustom = Field(default_factory=ResourceCustom)
     resource_schema: TableSchema = Field(default_factory=TableSchema, alias="schema")
 
     @property

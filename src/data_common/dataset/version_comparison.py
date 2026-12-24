@@ -28,7 +28,6 @@ class VersionResource(ResourceMetadata):
 
     sheet_order: int | None = Field(default=None, alias="_sheet_order")
     hash: str | None = None
-    custom: dict[str, Any] = Field(default_factory=dict)
 
 
 class PackageSnapshot(Descriptor):
@@ -94,7 +93,7 @@ def compare_data(
     resized = [
         r.name
         for r in changed
-        if r.custom.get("row_count") != resources[r.name].custom.get("row_count")
+        if r.custom.row_count != resources[r.name].custom.row_count
     ]
     if resized:
         return VersionChange(
@@ -131,6 +130,8 @@ def compare_resource_metadata(old: VersionResource, new: VersionResource) -> str
         before, after = getattr(old, key, None), getattr(new, key, None)
         if before != after:
             return describe_change(f"{old.name}: {key}", before, after)
+    if old.custom.use_for != new.custom.use_for:
+        return f"{old.name}: download guidance changed"
     if old.schema.primary_key != new.schema.primary_key:
         return f"{old.name}: primaryKey changed"
     if old.schema.foreign_keys != new.schema.foreign_keys:

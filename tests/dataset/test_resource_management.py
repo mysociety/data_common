@@ -335,3 +335,21 @@ def test_rebuild_rejects_missing_key_columns(model_repository: Path) -> None:
     yaml.dump(metadata, resource.resource_path)
     with pytest.raises(ValueError, match="former_name"):
         package.rebuild_all_resources(force_schema=True)
+
+
+def test_download_guidance_is_a_patch(model_repository: Path) -> None:
+    """
+    Treat changes to table selection guidance as documentation updates.
+    """
+    package = DataPackage(model_repository / "data/packages/people")
+    package.rebuild_all_resources()
+    package.store_version()
+    path = package.path / "people.resource.yaml"
+    yaml = YAML()
+    resource = yaml.load(path)
+    resource["custom"]["use_for"] = ["Find people"]
+    yaml.dump(resource, path)
+    assert package.derive_bump_rule_from_change() == (
+        "PATCH",
+        "people: download guidance changed",
+    )

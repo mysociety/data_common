@@ -65,13 +65,17 @@ def dataset_page(package: str, version: str) -> str:
     resource_downloads: dict[str, list[DownloadPage]] = defaultdict(list)
     composites = page.data.custom.composite
 
+    resource_names = {
+        Path(table.path).stem: table.name for table in page.data.resources
+    }
     for download in page.downloads:
         if download.route_id in composite_ids:
             file_format = Path(download.filename).suffix.lstrip(".")
             if composites.for_format(file_format).render:
                 composite_downloads.append(download)
         else:
-            resource_downloads[Path(download.filename).stem].append(download)
+            stem = Path(download.filename).stem
+            resource_downloads[resource_names.get(stem, stem)].append(download)
 
     latest = catalogue.datasets.get((package, "latest"))
     return render_template(

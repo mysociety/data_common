@@ -214,3 +214,22 @@ Editing unused defaults has no effect on published schemas.
    `dataset validate --all` and the publisher's tests. Check that older
    versions still resolve identically. Report possible new catalogue concepts
    with representative fields, counterexamples and sources.
+
+## Helping people choose and interpret tables
+
+List the tasks a table supports in `custom.use_for`, even for a single task.
+“Which table do I need?” groups tasks by table after the package downloads
+and shows each table’s download formats once. The guide appears only when
+at least one resource has a task.
+
+```yaml
+custom:
+  use_for:
+  - Find current and former councils and their codes
+  - Check which councils replaced a former council
+```
+
+Give fields a short `title` alongside the exact column name. The data dictionary
+shows the type, key constraints, description and example. Readers can expand
+allowed values and identifier details. Explain meaningful blanks in the field
+description. Query recipes remain available in package metadata.

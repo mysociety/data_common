@@ -378,6 +378,33 @@
     border-spacing: 0;
   }
 
+  .change-note { overflow-wrap: anywhere; }
+  .table-guide + h2 { margin-block-start: var(--space-4); }
+  .table-guide a { color: color-mix(in srgb, var(--brand-colour), black 42%); }
+  .table-guide {
+    list-style: none;
+    padding: 0;
+  }
+  .table-guide li {
+    border-block-end: 1px solid var(--border);
+    padding-block: var(--space-2);
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+  .table-guide li a:first-child {
+    flex: 1 1 18rem;
+  }
+  .format-link {
+    border: 1px solid currentColor;
+    border-radius: var(--radius);
+    padding: 0.2em 0.65em;
+    font: inherit;
+    font-size: var(--step--1);
+    background: var(--paper);
+  }
+
   .resource-table {
     inline-size: 100%;
     font-size: var(--step--1);
@@ -385,29 +412,56 @@
 
   .resource-table th,
   .resource-table td {
-    padding: 0.3125rem;
-    border: 1px solid #333;
+    padding: var(--space-2);
+    border: 1px solid var(--border);
+    overflow-wrap: anywhere;
     text-align: start;
     vertical-align: top;
   }
 
   .resource-table th {
-    background: var(--paper);
+    background: var(--table-heading);
   }
 
   .resource-table tbody tr:nth-child(even) {
-    background: var(--border);
-  }
-
-  .resource-table th {
-    padding-inline-end: 1.25rem;
+    background: color-mix(in srgb, var(--canvas), white 60%);
   }
 
   .field-name {
-    inline-size: 12.5rem;
     font-family: var(--font-mono);
   }
 
+  .resource-table summary {
+    cursor: pointer;
+    color: color-mix(in srgb, var(--brand-colour), black 42%);
+  }
+  @media (min-width: 40.01rem) {
+    .resource-table td:first-child {
+      width: 26%;
+    }
+  }
+  .field-example, .resource-table details {
+    margin-block-start: var(--space-1);
+  }
+  .resource-table code {
+    color: var(--ink);
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  @media (max-width: 40rem) {
+    .resource-table thead {
+      position: absolute;
+      clip-path: inset(50%);
+    }
+    .resource-table tbody tr {
+      display: grid;
+      grid-template-columns: 1fr;
+      border-block-end: 2px solid var(--border);
+    }
+    .resource-table td {
+      border: 0;
+    }
+  }
   pre {
     display: block;
     max-inline-size: 100%;

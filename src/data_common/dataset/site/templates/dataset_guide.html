@@ -1,0 +1,15 @@
+{% set guides = page.data.resources | selectattr("custom.use_for") | list %}
+{% if guides %}
+  <h2>Which table do I need?</h2>
+  <ul class="table-guide">
+    {% for table in guides %}
+      <li>
+        <a href="#{{ table.name }}">{{ table.custom.use_for | join('<br>' | safe) }}</a>
+        {% for download in resource_downloads.get(table.name, []) %}
+          <a class="format-link" href="{{ site_path('downloads/' ~ download.route_id ~ '/' ~ download.route_version) }}"
+             aria-label="{{ table.title or table.name }} ({{ download.filename.rsplit('.', 1)[-1] | upper }})">{{ download.filename.rsplit('.', 1)[-1] | upper }}</a>
+        {% endfor %}
+      </li>
+    {% endfor %}
+  </ul>
+{% endif %}

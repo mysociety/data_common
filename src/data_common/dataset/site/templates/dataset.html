@@ -65,6 +65,8 @@
     </ul>
   {% endif %}
 
+  {% include "dataset_guide.html" %}
+
   <h2>Individual tables</h2>
 
   {% for resource in page.data.resources %}
@@ -80,31 +82,7 @@
         {% endfor %}
       </div>
 
-      <h4>Data description</h4>
-      <div class="table-scroll">
-        <table class="resource-table">
-          <thead>
-            <tr>
-              <th>Column name</th>
-              <th>Data type</th>
-              <th>Description</th>
-              <th>Unique</th>
-              <th>Required values</th>
-            </tr>
-          </thead>
-          <tbody>
-            {% for field in resource.schema.fields %}
-              <tr>
-                <td class="field-name">{{ field.name }}</td>
-                <td>{{ field.type }}</td>
-                <td>{{ field.description }}</td>
-                <td>{% if field.constraints and field.constraints.unique %}Yes{% else %}No{% endif %}</td>
-                <td>{{ field.constraints.enum | join(', ') }}</td>
-              </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
+      {% include "data_dictionary.html" %}
     </section>
   {% endfor %}
 
@@ -112,7 +90,7 @@
     <h2>Change log</h2>
     {% for version, message in page.data.custom.change_log | dictsort(reverse=true) %}
       <h3>{{ version }}</h3>
-      <p>{{ message }}</p>
+      <p class="change-note">{{ message }}</p>
     {% endfor %}
   {% endif %}
 {% endblock %}

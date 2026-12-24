@@ -29,3 +29,35 @@ def test_download_code_example_uses_pinned_theme_presentation(
 
     assert client.get("/model/assets/css/syntax.css").status_code == 200
     assert client.get("/model/assets/js/prism.js").status_code == 200
+
+
+def test_optional_table_guide_and_dictionary(model_repository: Path) -> None:
+    """
+    Keep recipes in metadata and put table guidance after package downloads.
+    """
+    import json
+
+    path = (
+        model_repository
+        / "data/packages/_published/data/people/latest/datapackage.json"
+    )
+    data = json.loads(path.read_text())
+    data["custom"]["recipes"] = [{"question": "Who registered?", "sql": "SELECT 123"}]
+    table = data["resources"][0]
+    table["custom"] = {"use_for": ["Find people", "Check names & codes"]}
+    table["schema"]["primaryKey"] = "id"
+    table["schema"]["fields"][0].update(title="Person code", example=0)
+    path.write_text(json.dumps(data))
+    client = create_app(repo_root=model_repository).test_client()
+    page = client.get("/model/datasets/people/latest").get_data(as_text=True)
+    guide = page.index("Which table do I need?")
+    assert page.index("Download options") < guide < page.index("Individual tables")
+    assert 'href="#people">Find people' in page
+    guidance = page[guide : page.index("Individual tables")]
+    assert "Check names &amp; codes" in guidance
+    assert guidance.count("/model/downloads/people-people-csv/latest") == 1
+    assert "Who registered?" not in page and "SELECT 123" not in page
+    assert "Person code" in page and "Primary key" in page
+    assert "Example <code>0</code>" in page
+    legacy = client.get("/model/datasets/places/latest").get_data(as_text=True)
+    assert "Which table do I need?" not in legacy

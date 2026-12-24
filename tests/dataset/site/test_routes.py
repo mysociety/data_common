@@ -32,7 +32,7 @@ def test_site_reads_published_datasets_and_notebook_bundle(
     assert b"Download Json file" in dataset.data
     assert b"Download SQLite file" in dataset.data
     assert b'class="download-button download-option"' in dataset.data
-    assert b'class="field-name">id</td>' in dataset.data
+    assert b'class="field-name">id</div>' in dataset.data
     assert client.get("/model/datasets/people/versions").status_code == 200
     download = client.get("/model/downloads/people-people-csv/latest")
     assert download.status_code == 200

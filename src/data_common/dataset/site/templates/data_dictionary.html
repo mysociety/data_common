@@ -1,0 +1,44 @@
+{% set key = resource.schema.primary_key %}
+{% set primary = [key] if key is string else (key or []) %}
+<h4>Data description</h4>
+<div class="table-scroll">
+  <table class="resource-table">
+    <thead>
+      <tr>
+        <th scope="col">Column</th>
+        <th scope="col">Description</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for field in resource.schema.fields %}
+        {% set identifier = field.custom.identifier %}
+        <tr>
+          <td>
+            {% if field.title %}<strong>{{ field.title }}</strong>{% endif %}
+            <div class="field-name">{{ field.name }}</div>
+            <small>{{ 'Text' if field.type == 'string' else field.type | capitalize }}
+              {% if field.name in primary %} · {{ 'Part of primary key' if primary | length > 1 else 'Primary key' }}{% endif %}
+              {% if field.constraints.unique %} · Unique{% endif %}
+              {% if field.constraints.required %} · Required{% endif %}
+            </small>
+          </td>
+          <td>
+            {{ field.description or '' }}
+            {% if field.example is not none and field.example != '' %}
+              <div class="field-example">Example <code>{{ field.example }}</code></div>
+            {% endif %}
+            {% if field.constraints.enum %}
+              <details><summary>Allowed values</summary>{{ field.constraints.enum | join(', ') }}</details>
+            {% endif %}
+            {% if identifier is mapping and identifier.scheme %}
+              <details><summary>Identifier details</summary>
+                {{ identifier.role | default('identifier') | replace('-', ' ') | capitalize }} · <code>{{ identifier.scheme }}</code>
+                {% if identifier.multiple %} · Multiple values{% if identifier.separator %} separated by <code>{{ identifier.separator }}</code>{% endif %}{% endif %}
+              </details>
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
