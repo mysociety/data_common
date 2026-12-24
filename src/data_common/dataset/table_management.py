@@ -18,7 +18,12 @@ class TypedFieldSchema(TypedDict):
     description: str | None
 
 
-class SchemaValidator(TypedDict):
+class SchemaKeys(TypedDict, total=False):
+    primaryKey: str | list[str]
+    foreignKeys: list[dict[str, Any]]
+
+
+class SchemaValidator(SchemaKeys):
     fields: list[TypedFieldSchema]
 
 
@@ -218,10 +223,40 @@ def update_table_schema(
     cols = df.apply(safe_unique)
     low_count_cols = df.columns.to_series()[cols].to_list()
 
-    return Schema.get_table_schema(
+    inferred = Schema.get_table_schema(
         df,
         descriptions=(
             get_descriptions_from_schema(existing_schema) if existing_schema else {}
         ),
         enums={x: Schema.USE_UNIQUE for x in low_count_cols},
     )
+
+    if not existing_schema:
+        return inferred
+
+    # Refresh derived values while retaining publisher metadata by column name.
+    previous = {field["name"]: field for field in existing_schema["fields"]}
+    for index, field in enumerate(inferred["fields"]):
+        old = previous.get(field["name"])
+        if old is None:
+            continue
+        for key, value in old.get("constraints", {}).items():
+            if key not in {"unique", "enum"}:
+                field["constraints"][key] = value
+        merged = old.copy()
+        merged.update(field)
+        inferred["fields"][index] = merged
+
+    schema = existing_schema.copy()
+    schema["fields"] = inferred["fields"]
+    keys = [key["fields"] for key in schema.get("foreignKeys", [])]
+    if "primaryKey" in schema:
+        keys.append(schema["primaryKey"])
+    for key in keys:
+        columns = [key] if isinstance(key, str) else key
+        missing = set(columns).difference(df.columns)
+        if missing:
+            raise ValueError(
+                f"{path.name} key references missing columns: {sorted(missing)}"
+            )
+    return schema

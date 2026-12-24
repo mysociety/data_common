@@ -475,7 +475,7 @@ class DataPackage:
 
         # check resource level descriptive variables
         resource_level_description_variables = ["title", "description", "keywords"]
-        field_schema_level_description_variables = ["description", "example"]
+        field_schema_level_description_variables = ["description", "example", "custom"]
         for previous_resource in previous_data["resources"]:
             current_resource = next(
                 item
@@ -490,6 +490,12 @@ class DataPackage:
                         PATCH,
                         f"{current_resource['name']}: {variable} changed from {p_variable} to {c_variable}",
                     )
+
+            for key in ("primaryKey", "foreignKeys"):
+                if previous_resource["schema"].get(key) != current_resource[
+                    "schema"
+                ].get(key):
+                    return PATCH, f"{current_resource['name']}: {key} changed"
 
             previous_schema_fields = previous_resource["schema"]["fields"]
             current_schema_fields = current_resource["schema"]["fields"]

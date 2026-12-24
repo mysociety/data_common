@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pandas as pd
@@ -162,8 +163,6 @@ def test_composite_json_supports_nullable_numeric_and_boolean_columns(
     """
     Export nullable extension values without inserting strings into typed arrays.
     """
-    import json
-
     monkeypatch.chdir(model_repository)
     package = DataPackage(model_repository / "data/packages/people")
     pd.DataFrame(
@@ -196,7 +195,6 @@ def test_composite_json_preserves_dates_and_timestamps(
     """
     Date bounds must reach JSON consumers instead of silently becoming null.
     """
-    import json
     from datetime import date, datetime, timezone
 
     monkeypatch.chdir(model_repository)
@@ -221,3 +219,64 @@ def test_composite_json_preserves_dates_and_timestamps(
         {"valid_until": "2026-04-08", "captured_at": "2026-11-11T06:17:00+00:00"},
         {"valid_until": "", "captured_at": ""},
     ]
+
+
+@pytest.mark.parametrize("force", [True, False])
+def test_published_schema_retains_keys_and_custom_metadata(
+    model_repository: Path, monkeypatch: pytest.MonkeyPatch, force: bool
+) -> None:
+    """
+    Preserve declarations on unchanged forced builds and after adding data.
+    """
+    monkeypatch.chdir(model_repository)
+    package = DataPackage(model_repository / "data/packages/people")
+    package.rebuild_all_resources()
+    package.store_version()
+    path = package.path / "people.resource.yaml"
+    yaml = YAML()
+    resource = yaml.load(path)
+    schema = resource["schema"]
+    schema["primaryKey"] = "id"
+    schema["foreignKeys"] = [
+        {"fields": "id", "reference": {"resource": "", "fields": "id"}}
+    ]
+    field = schema["fields"][0]
+    field["custom"] = {
+        "identifier": {"scheme": "example:person", "role": "primary"},
+        "note": "keep",
+    }
+    field["example"] = "stale"
+    schema["fields"].reverse()
+    yaml.dump(resource, path)
+    if not force:
+        with (package.path / "people.csv").open("a") as stream:
+            stream.write("4,Katherine,true\n")
+    package.rebuild_all_resources(force_schema=force)
+    package.build_json()
+    published = json.loads((package.build_path() / "datapackage.json").read_text())
+    result = published["resources"][0]["schema"]
+    assert result["primaryKey"] == "id"
+    assert result["foreignKeys"] == schema["foreignKeys"]
+    assert result["fields"][0]["custom"] == field["custom"]
+    assert result["fields"][0]["constraints"]["required"]
+    assert result["fields"][0]["example"] != "stale"
+    assert "custom" not in result["fields"][1]
+    if force:
+        assert package.derive_bump_rule_from_change() == (
+            "PATCH",
+            "people: primaryKey changed",
+        )
+
+
+def test_rebuild_rejects_missing_key_columns(model_repository: Path) -> None:
+    """
+    A renamed column must not silently break a declared composite key.
+    """
+    package = DataPackage(model_repository / "data/packages/people")
+    resource = package.resources()["people"]
+    yaml = YAML()
+    metadata = yaml.load(resource.resource_path)
+    metadata["schema"]["primaryKey"] = ["id", "former_name"]
+    yaml.dump(metadata, resource.resource_path)
+    with pytest.raises(ValueError, match="former_name"):
+        package.rebuild_all_resources(force_schema=True)
