@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from typing import Any, Literal, NamedTuple, Self
+from typing import Annotated, Any, Literal, NamedTuple, Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class FormatOption(NamedTuple):
@@ -147,6 +147,29 @@ class DatasetteSettings(BaseModel):
         )
 
 
+NonBlankText = Annotated[str, Field(pattern=r"\S")]
+
+
+class QueryRecipe(BaseModel):
+    """
+    Describe a worked query for discovery without executing publisher SQL.
+
+    The optional id is stable within the package across releases. Views list
+    qualified catalogue names. Result grain describes one output row.
+    """
+
+    model_config = ConfigDict(extra="allow", frozen=True)
+
+    question: NonBlankText
+    sql: NonBlankText
+    caveat: NonBlankText | None = None
+    minimum_rows: int | None = Field(default=None, ge=0, strict=True)
+    id: NonBlankText | None = None
+    views: list[NonBlankText] = Field(default_factory=list)
+    result_grain: NonBlankText | None = None
+    dialect: NonBlankText | None = None
+
+
 class DataPackageExtras(BaseModel):
     """
     Represent the application-specific values in datapackage custom metadata.
@@ -157,6 +180,7 @@ class DataPackageExtras(BaseModel):
 
     model_config = ConfigDict(extra="allow", frozen=True)
 
+    recipes: list[QueryRecipe] = Field(default_factory=list)
     build: str = ""
     tests: list[str] = Field(default_factory=list)
     dataset_order: int = 999
@@ -166,6 +190,16 @@ class DataPackageExtras(BaseModel):
     download_options: DownloadOptions = Field(default_factory=DownloadOptions)
     change_log: dict[str, str] = Field(default_factory=dict)
     datasette: DatasetteSettings = Field(default_factory=DatasetteSettings)
+
+    @model_validator(mode="after")
+    def check_recipe_ids(self) -> Self:
+        """
+        Keep recipe links unambiguous within a package.
+        """
+        ids = [recipe.id for recipe in self.recipes if recipe.id is not None]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Recipe ids must be unique within a package")
+        return self
 
     @classmethod
     def from_datapackage(cls, datapackage: Mapping[str, Any]) -> Self:

@@ -102,3 +102,39 @@ modify the factory's target list.
 No extensions are loaded unless explicitly configured. Factories run once per
 app; they should read prepared local data rather than fetch remote data or write
 files.
+
+## Publishing worked queries
+
+Add `custom.recipes` to `datapackage.yaml` to show how to answer specific
+questions. Each query requires a nonblank `question` and `sql`. For example,
+a dataset called `demo` might publish this DuckDB query.
+
+```yaml
+custom:
+  recipes:
+  - id: people-by-region
+    question: How many registered people live in each region?
+    dialect: duckdb
+    views:
+    - demo.people
+    sql: |
+      SELECT region, count(*) AS people
+      FROM demo.people
+      GROUP BY region
+    result_grain: One row per recorded region, including a group for missing values.
+    caveat: Counts include inactive registrations.
+    minimum_rows: 1
+```
+
+Keep an optional `id` stable when rewording a question. It must be unique
+within the package. Use `views` for qualified catalogue names, including
+other packages a query depends on. Use `result_grain` to explain what one
+row represents and `caveat` for interpretation limits. A nonnegative integer
+`minimum_rows` gives a lower bound for a consumer's test. Zero allows an
+empty result, which can be useful for queries that find data errors.
+
+Access typed examples through `package.extras.recipes` or import
+`QueryRecipe` from `data_common.dataset`. Publication preserves extra
+properties and omits unspecified defaults. Recipe-only changes suggest a
+patch release. Metadata validation does not run SQL or check view availability.
+Test reviewed queries against the intended release before publication.

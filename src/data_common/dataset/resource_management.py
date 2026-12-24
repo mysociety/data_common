@@ -289,8 +289,8 @@ class DataPackage:
         previous_datapackage = self.__class__(current_stored_path)
         current_data = self.get_current_datapackage_json()
         previous_data = previous_datapackage.get_current_datapackage_json()
-        del current_data["custom"]
-        del previous_data["custom"]
+        current_custom = current_data.pop("custom")
+        previous_custom = previous_data.pop("custom")
 
         # Following https://specs.frictionlessdata.io/patterns/#data-package-version
         # With the exception of adding new fields (at the end of the CSV), which is a new feature, and so a minor change.
@@ -513,6 +513,9 @@ class DataPackage:
                             PATCH,
                             f"{current_resource['name']}: {variable} changed from {p_variable} to {c_variable}",
                         )
+
+        if previous_custom.get("recipes") != current_custom.get("recipes"):
+            return PATCH, "Query recipes changed"
 
         # Row counts are derived metadata. They have already been compared alongside
         # the content hashes above, so differences in counting conventions are not a

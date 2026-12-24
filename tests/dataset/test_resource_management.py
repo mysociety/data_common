@@ -306,6 +306,22 @@ def test_validate_lookup_in_package_context(model_repository: Path) -> None:
     assert resource.get_status().colour == "red"
 
 
+def test_query_recipe_change_is_publishable(model_repository: Path) -> None:
+    """
+    Allow a publisher to improve query examples without changing any rows.
+    """
+    package = DataPackage(model_repository / "data/packages/people")
+    package.rebuild_all_resources()
+    package.store_version()
+    yaml = YAML()
+    data = yaml.load(package.datapackage_path)
+    data["custom"]["recipes"] = [
+        {"question": "How many people?", "sql": "SELECT count(*) FROM people"}
+    ]
+    yaml.dump(data, package.datapackage_path)
+    assert package.derive_bump_rule_from_change() == ("PATCH", "Query recipes changed")
+
+
 def test_rebuild_rejects_missing_key_columns(model_repository: Path) -> None:
     """
     A renamed column must not silently break a declared composite key.
