@@ -8,8 +8,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from ruamel.yaml import YAML
 
-
-INFERRED_CONSTRAINTS = frozenset({"unique", "enum"})
+from .schema_models import INFERRED_CONSTRAINTS, FieldSchema, ResourceMetadata
 
 
 class SharedFieldDefinition(BaseModel):
@@ -107,3 +106,16 @@ class FieldDefinitions(BaseModel):
         return merge_metadata(
             definition.model_dump(exclude_unset=True, exclude_none=True), local
         )
+
+    def resolve_resource(self, resource: ResourceMetadata) -> ResourceMetadata:
+        """
+        Expand fields without mutating the publisher's source descriptor.
+        """
+        if "resource_schema" not in resource.model_fields_set:
+            return resource
+        fields = [
+            FieldSchema.model_validate(self.resolve(field.as_descriptor()))
+            for field in resource.schema.fields
+        ]
+        schema = resource.schema.model_copy(update={"fields": fields})
+        return resource.model_copy(update={"resource_schema": schema})
