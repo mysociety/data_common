@@ -25,7 +25,6 @@ from ruamel.yaml import YAML
 
 from data_common.db import duck_query
 
-from .field_definitions import FieldDefinitions
 from .package_models import CompositeOptions, DataPackageExtras
 from .publication import publish_version_aliases
 from .resources import DataResource, ValidationContext
@@ -603,20 +602,28 @@ class DataPackage:
         top_level = self.path
         version = self.get_datapackage()["version"]
         version_dir = top_level / "versions" / version
-        definitions = FieldDefinitions.load(top_level)
         version_dir.mkdir(parents=True, exist_ok=True)
         for file in top_level.iterdir():
-            if file.is_dir():
-                continue
-            if definitions.shared_fields and file.name.endswith(".resource.yaml"):
-                YAML().dump(definitions.resolve_resource(file), version_dir / file.name)
-                continue
-            if definitions.shared_fields and file == self.datapackage_path:
-                metadata = self.get_datapackage()
-                metadata.get("custom", {}).pop("shared_fields", None)
-                YAML().dump(metadata, version_dir / file.name)
-                continue
-            shutil.copy(file, version_dir / file.name)
+            if file.is_file():
+                shutil.copy(file, version_dir / file.name)
+        self.freeze_definitions(version_dir)
+
+    def freeze_definitions(self, version_dir: Path) -> None:
+        """
+        Expand active resource schemas in the snapshot, leaving source files sparse.
+        """
+        for resource in self.resources().values():
+            if (
+                resource.has_resource_yaml
+                and resource.field_definitions().shared_fields
+            ):
+                YAML().dump(
+                    resource.get_resolved_metadata(),
+                    version_dir / resource.resource_path.name,
+                )
+        metadata = self.get_datapackage()
+        if (metadata.get("custom") or {}).pop("shared_fields", None) is not None:
+            YAML().dump(metadata, version_dir / self.datapackage_path.name)
 
     def update_yaml(self, new_values: dict[str, Any]) -> None:
         """
@@ -642,15 +649,7 @@ class DataPackage:
             raise ValueError(f"No datapackage.yaml found in {self.path}")
 
     def resources(self) -> dict[str, DataResource]:
-        # a resource can be a csv or a parquet file
-        definitions = FieldDefinitions.load(self.path)
-        resources = [
-            DataResource(path=x, definitions=definitions)
-            for pattern in ("*.csv", "*.parquet")
-            for x in self.path.glob(pattern)
-        ]
-
-        # check there aren't any csvs and paraquets with the same name
+        resources = DataResource.discover(self.path)
         if len({resource.path.stem for resource in resources}) != len(resources):
             raise ValueError(
                 f"Found multiple resources with the same name in {self.path}"
@@ -712,8 +711,9 @@ class DataPackage:
             )
         if self.test_package(quiet) is False:
             validation_errors.append(ValidationErrorItem("Tests failed", "red"))
-        context = ValidationContext(self.path)
-        for r in self.resources().values():
+        resources = list(self.resources().values())
+        context = ValidationContext(resources)
+        for r in resources:
             status = r.get_status(context)
             if status.colour == "red":
                 validation_errors.append(
@@ -1194,8 +1194,8 @@ class DataPackage:
         """
 
     def print_status(self) -> None:
-        context = ValidationContext(self.path)
         resources = list(self.resources().values())
+        context = ValidationContext(resources)
 
         df = pd.DataFrame(
             {

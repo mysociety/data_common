@@ -44,20 +44,18 @@ class ValidationContext:
     Share sibling descriptors within one validation or status pass.
     """
 
-    directory: Path
+    resources: list[DataResource]
 
     @cached_property
     def package(self) -> Package:
         """
         Load Frictionless resources only when a foreign key needs them.
         """
-        definitions = FieldDefinitions.load(self.directory)
         return Package(
             resources=[
-                Resource(
-                    definitions.resolve_resource(path), basepath=str(self.directory)
-                )
-                for path in self.directory.glob("*.resource.yaml")
+                resource.frictionless_resource()
+                for resource in self.resources
+                if resource.has_resource_yaml
             ]
         )
 
@@ -70,6 +68,33 @@ class DataResource:
     def __init__(self, path: Path, definitions: FieldDefinitions | None = None) -> None:
         self.path = path
         self.definitions = definitions
+
+    @classmethod
+    def discover(cls, directory: Path) -> list[DataResource]:
+        """
+        Share definitions across the active data files for one operation.
+        """
+        definitions = FieldDefinitions.load(directory)
+        return [
+            cls(path, definitions)
+            for pattern in ("*.csv", "*.parquet")
+            for path in directory.glob(pattern)
+        ]
+
+    def field_definitions(self) -> FieldDefinitions:
+        """
+        Standalone resources load defaults for each operation.
+        """
+        return self.definitions or FieldDefinitions.load(self.path.parent)
+
+    def frictionless_resource(self, metadata: dict[str, Any] | None = None) -> Resource:
+        """
+        Resolve paths relative to the source directory when validating in memory.
+        """
+        return Resource(
+            metadata if metadata is not None else self.get_resolved_metadata(),
+            basepath=str(self.path.parent),
+        )
 
     @property
     def slug(self) -> str:
@@ -136,16 +161,12 @@ class DataResource:
             if description_error := self.validate_descriptions(metadata):
                 return ResourceStatus(description_error, "red")
             if metadata["schema"].get("foreignKeys"):
-                context = context or ValidationContext(self.path.parent)
+                context = context or ValidationContext(self.discover(self.path.parent))
                 package = context.package
                 name = metadata.get("name", self.slug)
                 validation = package.get_resource(name).validate().to_dict()
             else:
-                validation = (
-                    Resource(metadata, basepath=str(self.path.parent))
-                    .validate()
-                    .to_dict()
-                )
+                validation = self.frictionless_resource(metadata).validate().to_dict()
         except (FrictionlessException, ValueError) as error:
             return ResourceStatus(str(error), "red")
         if validation["stats"]["errors"] > 0:
@@ -176,6 +197,19 @@ class DataResource:
             return {}
         return YAML(typ="safe").load(self.resource_path)
 
+    def get_resolved_metadata(self) -> dict[str, Any]:
+        """
+        Apply inherited definitions to a fresh copy of the source descriptor.
+        """
+        metadata = self.source_metadata()
+        schema = metadata.get("schema")
+        if isinstance(schema, dict) and "fields" in schema:
+            definitions = self.field_definitions()
+            schema["fields"] = [
+                definitions.resolve(field) for field in schema["fields"]
+            ]
+        return metadata
+
     def get_resource(
         self,
         inline_data: bool = False,
@@ -187,8 +221,7 @@ class DataResource:
         if not self.has_resource_yaml:
             return {}
 
-        definitions = self.definitions or FieldDefinitions.load(self.path.parent)
-        resource = definitions.resolve_resource(self.resource_path)
+        resource = self.get_resolved_metadata()
         if inline_data:
             dataframe = self.get_df()
             if is_geodata and "geometry" in dataframe.columns:
@@ -247,6 +280,17 @@ class DataResource:
         An unchanged file keeps its stored schema unless force_schema asks
         for the schema to be derived from the data again.
         """
+        metadata = self.rebuild_metadata(
+            is_geodata=is_geodata, force_schema=force_schema
+        )
+        self.write_metadata(metadata)
+
+    def rebuild_metadata(
+        self, *, is_geodata: bool = False, force_schema: bool = False
+    ) -> dict[str, Any]:
+        """
+        Refresh the source descriptor without materialising inherited defaults.
+        """
         existing_description = self.source_metadata()
         current_hash = hashlib.md5(
             self.path.read_bytes(),
@@ -259,7 +303,7 @@ class DataResource:
             description["schema"] = existing_schema
         else:
             description["schema"] = self.get_schema_from_file(existing_schema)
-        definitions = self.definitions or FieldDefinitions.load(self.path.parent)
+        definitions = self.field_definitions()
         for field in description["schema"]["fields"]:
             resolved = definitions.resolve(field)
             if field.get("description") is None and resolved.get("description"):
@@ -284,6 +328,12 @@ class DataResource:
         resource["custom"]["row_count"] = rows
         resource["hash"] = current_hash
 
+        return resource
+
+    def write_metadata(self, resource: dict[str, Any]) -> None:
+        """
+        Serialise source metadata using the existing YAML compatibility rules.
+        """
         yaml = YAML()
         yaml.default_flow_style = False
         with io.StringIO() as stream:

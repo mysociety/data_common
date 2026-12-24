@@ -289,6 +289,7 @@ def test_validate_lookup_in_package_context(model_repository: Path) -> None:
         {"fields": "person", "reference": {"resource": "people", "fields": "id"}}
     ]
     yaml.dump(metadata, resource.resource_path)
+    (package.path / "orphan.resource.yaml").write_text("name: [invalid")
     assert resource.get_status().colour == "green"
     second = package.path / "bookings.csv"
     second.write_text(lookup.read_text())

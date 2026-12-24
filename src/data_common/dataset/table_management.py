@@ -10,6 +10,9 @@ import pandas as pd
 from pandas.io.json import build_table_schema
 
 
+from .field_definitions import INFERRED_CONSTRAINTS
+
+
 class TypedFieldSchema(TypedDict):
     name: str
     type: str
@@ -204,59 +207,66 @@ def update_table_schema(
     else:
         raise ValueError(f"Unsupported file type {path.suffix}")
 
-    # get columns that have less than 15 unique entries and have no blank entries
-
-    def safe_unique(col: pd.Series) -> bool:
-        # check nunique is under 15
-        # if the series contains any items that is itsef an numpy array - we need to
-        # convert it to a string to avoid a TypeError
-        if any(isinstance(x, (list, tuple, np.ndarray)) for x in col):
-            return False
-        # test for blanks before stringifying: str() renders a missing value as
-        # "nan", which is not null, and an enum holding a nan can never be
-        # satisfied because a nan does not equal itself.
-        if col.isnull().any():
-            return False
-        str_col = col.apply(str)
-        return str_col.nunique() < 15
-
-    cols = df.apply(safe_unique)
-    low_count_cols = df.columns.to_series()[cols].to_list()
-
-    inferred = Schema.get_table_schema(
-        df,
-        descriptions=(
-            get_descriptions_from_schema(existing_schema) if existing_schema else {}
-        ),
-        enums={x: Schema.USE_UNIQUE for x in low_count_cols},
+    inferred = infer_table_schema(df)
+    schema = (
+        preserve_field_metadata(inferred, existing_schema)
+        if existing_schema
+        else inferred
     )
+    validate_key_columns(schema, path)
+    return schema
 
-    if not existing_schema:
-        return inferred
 
-    # Refresh derived values while retaining publisher metadata by column name.
+def infer_table_schema(df: pd.DataFrame) -> SchemaValidator:
+    """
+    Infer enums only for low-cardinality scalar columns without missing values.
+    """
+    enums = {
+        str(name): Schema.USE_UNIQUE
+        for name, column in df.items()
+        if not column.isna().any()
+        and not any(isinstance(value, NON_SCALAR_TYPES) for value in column)
+        and column.astype(str).nunique() < 15
+    }
+    return Schema.get_table_schema(df, enums=enums)
+
+
+def preserve_field_metadata(
+    inferred: SchemaValidator, existing_schema: SchemaValidator
+) -> SchemaValidator:
+    """
+    Match by name, keeping publisher metadata and refreshing derived values.
+    """
     previous = {field["name"]: field for field in existing_schema["fields"]}
     for index, field in enumerate(inferred["fields"]):
         old = previous.get(field["name"])
         if old is None:
             continue
         for key, value in old.get("constraints", {}).items():
-            if key not in {"unique", "enum"}:
+            if key not in INFERRED_CONSTRAINTS:
                 field["constraints"][key] = value
+        field["description"] = old.get("description")
         merged = old.copy()
         merged.update(field)
         inferred["fields"][index] = merged
 
     schema = existing_schema.copy()
     schema["fields"] = inferred["fields"]
+    return schema
+
+
+def validate_key_columns(schema: SchemaValidator, path: Path) -> None:
+    """
+    Reject references to local columns lost during schema inference.
+    """
+    names = {field["name"] for field in schema["fields"]}
     keys = [key["fields"] for key in schema.get("foreignKeys", [])]
     if "primaryKey" in schema:
         keys.append(schema["primaryKey"])
     for key in keys:
         columns = [key] if isinstance(key, str) else key
-        missing = set(columns).difference(df.columns)
+        missing = set(columns).difference(names)
         if missing:
             raise ValueError(
                 f"{path.name} key references missing columns: {sorted(missing)}"
             )
-    return schema
