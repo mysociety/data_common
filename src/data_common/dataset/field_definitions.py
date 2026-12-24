@@ -9,6 +9,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from ruamel.yaml import YAML
 
 
+INFERRED_CONSTRAINTS = frozenset({"unique", "enum"})
+
+
 class SharedFieldDefinition(BaseModel):
     """
     Describe inheritable metadata. The type is an assertion about the source.
@@ -28,7 +31,7 @@ class SharedFieldDefinition(BaseModel):
         """
         Keep data-derived constraints on individual resources.
         """
-        if {"unique", "enum"}.intersection(value):
+        if INFERRED_CONSTRAINTS.intersection(value):
             raise ValueError("Set unique and enum on individual resources")
         return value
 
@@ -104,13 +107,3 @@ class FieldDefinitions(BaseModel):
         return merge_metadata(
             definition.model_dump(exclude_unset=True, exclude_none=True), local
         )
-
-    def resolve_resource(self, path: Path) -> dict[str, Any]:
-        """
-        Read one descriptor and expand its fields for all downstream consumers.
-        """
-        resource = YAML(typ="safe").load(path)
-        schema = resource.get("schema")
-        if isinstance(schema, dict) and "fields" in schema:
-            schema["fields"] = [self.resolve(field) for field in schema["fields"]]
-        return resource
