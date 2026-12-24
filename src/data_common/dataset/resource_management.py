@@ -7,7 +7,7 @@ import shutil
 import sqlite3
 import subprocess
 import warnings
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
@@ -31,40 +31,12 @@ from .resources import DataResource, ValidationContext
 from .rich_assist import PanelPrint, df_to_table
 from .settings import get_settings
 from .testing import run_dataset_tests
+from .version_comparison import PackageSnapshot, VersionChange, compare_packages
 from .version_management import (
     bump_version,
     is_valid_semver,
-    parse_semver,
     semver_is_higher,
 )
-
-
-class ValueDifference(NamedTuple):
-    """
-    Hold previous and current values for one changed key.
-    """
-
-    previous: Any
-    current: Any
-
-
-def diff_dicts(
-    a: Mapping[str, Any],
-    b: Mapping[str, Any],
-) -> dict[str, ValueDifference]:
-    """
-    Return changed values shared by two nested mappings.
-    """
-    differences: dict[str, ValueDifference] = {}
-    for key in set(a).union(b):
-        previous = a.get(key)
-        current = b.get(key)
-        if previous != current:
-            differences[key] = ValueDifference(previous, current)
-    return differences
-
-
-version_rules = Literal["MAJOR", "MINOR", "PATCH", "INITIAL"]
 
 
 alert_colors = Literal["red", "green", "orange", "blue"]
@@ -260,283 +232,25 @@ class DataPackage:
 
         return [x.name for x in versions_path.iterdir() if is_valid_semver(x.name)]
 
-    def derive_bump_rule_from_change(self) -> tuple[version_rules, str] | None:
+    def derive_bump_rule_from_change(self) -> VersionChange | None:
         """
-        compares the current live version and the last stored version with the current version
-        semver and returns the appropriate bump rule, and a reason for the bump.
+        Compare the live descriptor with its last stored release.
         """
-
-        MAJOR = "MAJOR"
-        MINOR = "MINOR"
-        PATCH = "PATCH"
-        INITIAL = "INITIAL"
-
         version = self.get_current_version()
-
-        parsed_version = parse_semver(version)
-        # if  version is below 1, all major changes are minor
-        if parsed_version and int(parsed_version["major"]) < 1:
-            MAJOR = MINOR
-
-        current_stored_path = self.path / "versions" / version
-        if current_stored_path.exists() is False:
+        stored = self.path / "versions" / version
+        if not stored.exists():
             if version == "0.1.0":
-                return INITIAL, "Don't need to increment, first version"
-            else:
-                raise ValueError(
-                    f"There is no {version} in the versions directory. Can't work out the change, specify new version name manually"
+                return VersionChange(
+                    "INITIAL", "Don't need to increment, first version"
                 )
-        previous_datapackage = self.__class__(current_stored_path)
-        current_data = self.get_current_datapackage_json()
-        previous_data = previous_datapackage.get_current_datapackage_json()
-        current_custom = current_data.pop("custom")
-        previous_custom = previous_data.pop("custom")
-
-        # Following https://specs.frictionlessdata.io/patterns/#data-package-version
-        # With the exception of adding new fields (at the end of the CSV), which is a new feature, and so a minor change.
-
-        # check for any major differences
-
-        # Change the data package, resource or field name or identifier
-
-        if (p_name := previous_data.get("name")) != (
-            c_name := current_data.get("name")
-        ):
-            return MAJOR, f"Datapackage name changed from {p_name} to {c_name}"
-        if (p_identifier := previous_data.get("identifier")) != (
-            c_identifier := current_data.get("identifier")
-        ):
-            return (
-                MAJOR,
-                f"Datapackage identifier changed from {p_identifier} to {c_identifier}",
-            )
-
-        # Add, remove or re-order fields
-        # Also check if an old resource has been removed
-        # With the exception of adding new fields (at the end of the CSV), which is a new feature, and so a minor change.
-        for previous_resource in previous_data["resources"]:
-            current_resource = [
-                x
-                for x in current_data["resources"]
-                if x["name"] == previous_resource["name"]
-            ]
-            # check still exists
-            if len(current_resource) == 0:
-                return (
-                    MAJOR,
-                    f"Existing resource {previous_resource['title']} renamed or deleted",
-                )
-
-            current_resource = current_resource[0]
-
-            # custom check here - is there a difference in the _sheet_order property?
-            if previous_resource.get("_sheet_order") != current_resource.get(
-                "_sheet_order"
-            ):
-                return (
-                    MAJOR,
-                    f"Sheet order changed for resource {previous_resource['title']}",
-                )
-
-            previous_field_names = [
-                x["name"] for x in previous_resource["schema"]["fields"]
-            ]
-            current_field_names = [
-                x["name"] for x in current_resource["schema"]["fields"]
-            ]
-            if set(previous_field_names) != set(current_field_names):
-                # there is a difference to explore
-                if len(previous_field_names) > len(current_field_names):
-                    removed = ",".join(
-                        set(previous_field_names) - set(current_field_names)
-                    )
-                    # removed fields
-                    return MAJOR, f"Existing resource field(s) removed: {removed}"
-                if len(previous_field_names) < len(current_field_names):
-                    # added fields
-                    # This is ok if fields are at the end
-                    # check if new stuff is only at the end
-                    new_fields = [
-                        x for x in current_field_names if x not in previous_field_names
-                    ]
-                    new_fields = ",".join(new_fields)
-                    if (
-                        current_field_names[: len(previous_field_names)]
-                        == previous_field_names
-                    ):
-                        return (
-                            MINOR,
-                            f"New field(s) added to end of resource: {new_fields}",
-                        )
-                    else:
-                        return MAJOR, f"New field(s) added to resource: {new_fields}"
-
-            # is a field type changed?
-            old_field_name_and_type = [
-                (x["name"], x["type"]) for x in previous_resource["schema"]["fields"]
-            ]
-            new_field_name_and_type = [
-                (x["name"], x["type"]) for x in current_resource["schema"]["fields"]
-            ]
-            if set(old_field_name_and_type) != set(new_field_name_and_type):
-                # given we've weeded out field name differences, this is a change to type
-                changed_types = [
-                    x
-                    for x in new_field_name_and_type
-                    if x not in old_field_name_and_type
-                ]
-                changed_types = ",".join([x[0] for x in changed_types])
-                return (
-                    MAJOR,
-                    f"Existing resource field(s) type changed: {changed_types}",
-                )
-
-        # Licence change - should be Major level change
-        if (p_license := previous_data.get("licenses")) != (
-            c_license := current_data.get("licenses")
-        ):
-            return MAJOR, f"License changed from {p_license} to {c_license}"
-
-        # Change a field constraint to be more restrictive
-        # Not implimented
-
-        # Check for minor differences
-
-        # Has a new resources been added to a data package
-
-        if len(previous_data["resources"]) < len(current_data["resources"]):
-            # new resource added
-            new_resources = [
-                x
-                for x in current_data["resources"]
-                if x not in previous_data["resources"]
-            ]
-            new_resources = ",".join([x["name"] for x in new_resources])
-            return MINOR, f"New resource(s) added: {new_resources}"
-
-        # Add/remove new data to an existing data resource
-        old_row_counts = {
-            x["name"]: x["custom"]["row_count"] for x in previous_data["resources"]
-        }
-        new_row_counts = {
-            x["name"]: x["custom"]["row_count"] for x in current_data["resources"]
-        }
-        old_hash_values = {x["name"]: x["hash"] for x in previous_data["resources"]}
-        new_hash_values = {x["name"]: x["hash"] for x in current_data["resources"]}
-        different_hash_values = [
-            name
-            for name, old_hash in old_hash_values.items()
-            if old_hash != new_hash_values[name]
-        ]
-        different_counts = [
-            name
-            for name, old_count in old_row_counts.items()
-            if old_count != new_row_counts[name] and name in different_hash_values
-        ]
-        if len(different_counts) > 0:
-            different_counts = ",".join(different_counts)
-            return MINOR, f"Change in data for resource(s): {different_counts}"
-
-        # Change a field constraint to be less restrictive
-        # Not implimented
-
-        # Update a reference to another data resource
-        # Not implimented
-
-        # Change data to reflect changes in referenced data
-        # Not implimented
-
-        # check for any patch level differences
-
-        # Correct errors in existing data - no new rows or data, but a hash change
-        if len(different_hash_values) > 0:
-            different_hash_values = ",".join(different_hash_values)
-            return (
-                PATCH,
-                f"Minor change in data for resource(s): {different_hash_values}",
-            )
-
-        # Change descriptive metadata properties
-        package_level_descriptive_variables = [
-            "title",
-            "description",
-            "keywords",
-            "sources",
-            "contributors",
-        ]
-        for variable in package_level_descriptive_variables:
-            if (p_variable := previous_data.get(variable)) != (
-                c_variable := current_data.get(variable)
-            ):
-                return (
-                    PATCH,
-                    f"{variable} changed from '{p_variable}' to '{c_variable}'",
-                )
-
-        # check resource level descriptive variables
-        resource_level_description_variables = ["title", "description", "keywords"]
-        field_schema_level_description_variables = [
-            "description",
-            "example",
-            "custom",
-            "title",
-            "constraints",
-        ]
-        for previous_resource in previous_data["resources"]:
-            current_resource = next(
-                item
-                for item in current_data["resources"]
-                if item["name"] == previous_resource["name"]
-            )
-            for variable in resource_level_description_variables:
-                if (p_variable := previous_resource.get(variable)) != (
-                    c_variable := current_resource.get(variable)
-                ):
-                    return (
-                        PATCH,
-                        f"{current_resource['name']}: {variable} changed from {p_variable} to {c_variable}",
-                    )
-
-            for key in ("primaryKey", "foreignKeys"):
-                if previous_resource["schema"].get(key) != current_resource[
-                    "schema"
-                ].get(key):
-                    return PATCH, f"{current_resource['name']}: {key} changed"
-
-            previous_schema_fields = previous_resource["schema"]["fields"]
-            current_schema_fields = current_resource["schema"]["fields"]
-            for variable in field_schema_level_description_variables:
-                for previous_field in previous_schema_fields:
-                    current_field = next(
-                        item
-                        for item in current_schema_fields
-                        if item["name"] == previous_field["name"]
-                    )
-                    if (p_variable := previous_field.get(variable)) != (
-                        c_variable := current_field.get(variable)
-                    ):
-                        return (
-                            PATCH,
-                            f"{current_resource['name']}: {variable} changed from {p_variable} to {c_variable}",
-                        )
-
-        if previous_custom.get("recipes") != current_custom.get("recipes"):
-            return PATCH, "Query recipes changed"
-
-        # Row counts are derived metadata. They have already been compared alongside
-        # the content hashes above, so differences in counting conventions are not a
-        # dataset change by themselves.
-        for resource in current_data["resources"] + previous_data["resources"]:
-            resource["custom"].pop("row_count", None)
-
-        if current_data != previous_data:
-            dict_diff = diff_dicts(previous_data, current_data)
-            rich.print(dict_diff)
-
-            # This catches differences in the hash value for instance
             raise ValueError(
-                "There is a difference between the two files, not captured by the bump rule detection"
+                f"There is no {version} in the versions directory. Can't work out the change, specify new version name manually"
             )
+        previous = self.__class__(stored)
+        return compare_packages(
+            PackageSnapshot.model_validate(previous.get_current_datapackage_json()),
+            PackageSnapshot.model_validate(self.get_current_datapackage_json()),
+        )
 
     def bump_version_to(
         self,
